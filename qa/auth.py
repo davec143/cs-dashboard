@@ -160,6 +160,36 @@ def login(store, email, password, ip):
     return token, None
 
 
+def sso_login(store, email, admin, jti, expires):
+    """Start a session for someone the HitLights Command Center signed in (see qa/sso.py).
+
+    Each pass works once (sso_passes). A disabled account stays locked out. Someone the
+    Command Center allows here but who has no account yet gets one: admin if they're a
+    Command Center admin, otherwise viewer. Their password is random and unknown, so
+    they sign in through the Command Center (an admin can still reset it)."""
+    email = _email(email)
+    now = time.time()
+    token, csrf = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+    with store.connect() as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        conn.execute('DELETE FROM sso_passes WHERE expires<=?', (now,))
+        if conn.execute('SELECT 1 FROM sso_passes WHERE jti=?', (str(jti),)).fetchone():
+            return None, 'pass_already_used'
+        conn.execute('INSERT INTO sso_passes(jti,expires) VALUES (?,?)', (str(jti), float(expires)))
+        user = conn.execute('SELECT enabled FROM users WHERE email=?', (email,)).fetchone()
+        if user and not user['enabled']:
+            return None, 'account_disabled'
+        if not user:
+            role = 'admin' if admin else 'viewer'
+            conn.execute('INSERT INTO users(email,password_hash,role,created) VALUES (?,?,?,?)',
+                         (email, generate_password_hash(secrets.token_urlsafe(32)), role, now))
+            conn.execute('INSERT INTO audit_log(actor,action,subject,detail,created) VALUES (?,?,?,?,?)',
+                         ('command-center', 'account.created_via_sso', email, '{"role":"' + role + '"}', now))
+        conn.execute('INSERT INTO sessions(token_hash,email,csrf,expires) VALUES (?,?,?,?)',
+                     (digest(token), email, csrf, now + 8 * 3600))
+    return token, None
+
+
 def logout(store, token):
     with store.connect() as conn:
         conn.execute('DELETE FROM sessions WHERE token_hash=?', (digest(token),))

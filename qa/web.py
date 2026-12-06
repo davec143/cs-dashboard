@@ -6,9 +6,9 @@ import os
 import secrets
 import time
 from pathlib import Path
-from flask import Flask, request, jsonify, send_from_directory, g
+from flask import Flask, request, jsonify, send_from_directory, g, redirect
 from werkzeug.exceptions import HTTPException
-from . import auth, sheet
+from . import auth, sheet, sso
 from .db import Store, database_path
 from .server import EVENTS, MAX_BODY, safe_compare
 from .worker import minimal_call
@@ -144,6 +144,30 @@ def create_app(store=None, testing=False):
         if error:
             return jsonify(error=error), 429 if error == 'rate_limited' else 401
         response = jsonify(authenticated=True)
+        response.set_cookie('qa_session', token, max_age=8*3600, secure=not testing, httponly=True, samesite='Strict')
+        return response
+
+    @app.get('/sso')
+    def sso_sign_in():
+        # Sign-in from the HitLights Command Center (qa/sso.py). Anything wrong -> normal sign-in page.
+        home = redirect('/', code=302)
+        home.headers['Referrer-Policy'] = 'no-referrer'
+        key = sso.secret()
+        payload = sso.verify_pass(request.args.get('token', ''), key) if key else None
+        if not payload:
+            app.logger.warning('SSO pass rejected')
+            return home
+        token, problem = auth.sso_login(store, payload['sub'], bool(payload.get('admin')),
+                                        payload['jti'], payload['exp'])
+        if problem:
+            app.logger.warning('SSO sign-in refused: %s', problem)
+            return home
+        # The session cookie is SameSite=Strict, so it isn't sent on the redirect that follows a
+        # cross-site arrival. A same-site refresh to / makes the next request carry it.
+        page = ('<!doctype html><meta charset="utf-8"><meta http-equiv="refresh" content="0;url=/">'
+                '<title>Signing in…</title><p>Signing you in… <a href="/">Continue</a></p>')
+        response = app.response_class(page, mimetype='text/html')
+        response.headers['Referrer-Policy'] = 'no-referrer'
         response.set_cookie('qa_session', token, max_age=8*3600, secure=not testing, httponly=True, samesite='Strict')
         return response
 
