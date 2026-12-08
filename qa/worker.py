@@ -175,6 +175,8 @@ def main():
     parser.add_argument('--once', action='store_true')
     parser.add_argument('--reconcile-only', action='store_true')
     args = parser.parse_args()
+    from . import monitoring
+    monitoring.init('worker')
     store = Store(database_path())
     # Match receiver semantics: only the explicit value "true" enables provider use.
     while True:
