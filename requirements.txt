@@ -8,4 +8,5 @@ MarkupSafe==3.0.4
 packaging==26.3
 psycopg==3.2.13
 psycopg-binary==3.2.13
+sentry-sdk==2.77.0
 Werkzeug==3.1.9

@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from flask import Flask, request, jsonify, send_from_directory, g, redirect
 from werkzeug.exceptions import HTTPException
-from . import auth, sheet, sso
+from . import auth, monitoring, sheet, sso
 from .db import Store, database_path
 from .server import EVENTS, MAX_BODY, safe_compare
 from .worker import minimal_call
@@ -38,6 +38,8 @@ def content_security_policy():
 def create_app(store=None, testing=False):
     app = Flask(__name__, static_folder=None)
     app.config.update(MAX_CONTENT_LENGTH=MAX_BODY, TESTING=testing)
+    if not testing:
+        monitoring.init('dashboard')
     store = store or Store(database_path())
     app.store = store
     if os.environ.get('QA_BOOTSTRAP_EMAIL') and os.environ.get('QA_BOOTSTRAP_PASSWORD_HASH'):
@@ -78,6 +80,7 @@ def create_app(store=None, testing=False):
             return jsonify(error=str(exc) if str(exc) in known else 'invalid_request'), 400
         # Do not include database URLs, provider responses, or customer content in logs.
         app.logger.error('Request failed: %s', type(exc).__name__)
+        monitoring.report(exc)
         return jsonify(error='storage_or_service_unavailable'), 503
 
     def body():
